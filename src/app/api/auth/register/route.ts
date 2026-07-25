@@ -39,7 +39,8 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const usersRef = collection(db, "users")
+    const usersRef      = collection(db, "users")
+    const usernameLower = username.toLowerCase()
 
     // Cek email sudah terdaftar
     const emailSnap = await getDocs(query(usersRef, where("email", "==", email)))
@@ -50,8 +51,8 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // Cek username sudah dipakai
-    const usernameSnap = await getDocs(query(usersRef, where("username", "==", username)))
+    // Cek username sudah dipakai (case-insensitive)
+    const usernameSnap = await getDocs(query(usersRef, where("usernameLower", "==", usernameLower)))
     if (!usernameSnap.empty) {
       return NextResponse.json(
         { error: "Username sudah dipakai." },
@@ -66,6 +67,7 @@ export async function POST(req: NextRequest) {
       name:            fullName,
       email,
       username,
+      usernameLower,
       image:           null,
       passwordHash,
       createdAt:       serverTimestamp(),
