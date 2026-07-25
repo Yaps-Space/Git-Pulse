@@ -27,6 +27,21 @@ function avgGrade(score: number): string {
   return "E"
 }
 
+async function findUserByLogin(login: string): Promise<{ id: string; data: DocumentData } | null> {
+  const lower = login.toLowerCase()
+
+  const fastSnap = await getDocs(
+    query(collection(db, "users"), where("usernameLower", "==", lower))
+  )
+  if (!fastSnap.empty) {
+    return { id: fastSnap.docs[0].id, data: fastSnap.docs[0].data() }
+  }
+
+  const allSnap = await getDocs(collection(db, "users"))
+  const match = allSnap.docs.find(d => (d.data().username as string | undefined)?.toLowerCase() === lower)
+  return match ? { id: match.id, data: match.data() } : null
+}
+
 export async function GET() {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -173,23 +188,18 @@ export async function POST(req: NextRequest) {
         (importMembers as { login: string; displayName: string }[])
           .filter(m => m.login.toLowerCase() !== ownerLogin)
           .map(async ({ login, displayName }) => {
-            const usersSnap = await getDocs(
-              query(collection(db, "users"), where("username", "==", login))
-            )
-
-            const userData = !usersSnap.empty ? usersSnap.docs[0].data() : null
-            const userId   = !usersSnap.empty ? usersSnap.docs[0].id     : null
+            const matchedUser = await findUserByLogin(login)
 
             await addDoc(collection(db, "memberships"), {
               classId:      tsRef.id,
-              userId,
-              userName:     userData?.name  ?? login,
+              userId:       matchedUser?.id ?? null,
+              userName:     matchedUser?.data.name  ?? login,
               displayName:  displayName?.trim() || null,
               userLogin:    login,
-              userImage:    userData?.image ?? null,
+              userImage:    matchedUser?.data.image ?? null,
               role:         "contributor",
-              joinedAt:     userId ? serverTimestamp() : null,
-              memberStatus: userId ? "pending" : "not_joined",
+              joinedAt:     matchedUser ? serverTimestamp() : null,
+              memberStatus: matchedUser ? "pending" : "not_joined",
               isOutsider:   false,
             })
           })

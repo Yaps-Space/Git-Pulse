@@ -109,9 +109,13 @@ export const authOptions: NextAuthOptions = {
           email:       user.email ?? null,
         }
 
+        const resolvedUsername = githubProfile?.login ?? gitlabProfile?.username ?? null
+        const usernameLower     = resolvedUsername?.toLowerCase() ?? null
+
         if (existingUser) {
           await setDoc(doc(db, "users", existingUser.id), {
-            linkedProviders: { [provider]: providerData }
+            linkedProviders: { [provider]: providerData },
+            ...(usernameLower ? { usernameLower } : {}),
           }, { merge: true })
 
           user.id = existingUser.id
@@ -126,14 +130,16 @@ export const authOptions: NextAuthOptions = {
             name:      user.name,
             email:     user.email,
             image:     user.image,
-            username:  githubProfile?.login ?? gitlabProfile?.username ?? null,
+            username:  resolvedUsername,
+            usernameLower,
             createdAt: serverTimestamp(),
             passwordHash:    null,
             linkedProviders: { [provider]: providerData }
           })
         } else {
           await setDoc(userRef, {
-            linkedProviders: { [provider]: providerData }
+            linkedProviders: { [provider]: providerData },
+            ...(usernameLower ? { usernameLower } : {}),
           }, { merge: true })
         }
       } catch (e) {

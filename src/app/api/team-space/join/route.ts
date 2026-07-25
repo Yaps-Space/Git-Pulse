@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/shared/lib/auth"
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/shared/lib/firebase"
-import { collection, query, where, getDocs, addDoc, updateDoc, serverTimestamp } from "firebase/firestore"
+import { collection, query, where, getDocs, addDoc, updateDoc, serverTimestamp, DocumentData } from "firebase/firestore"
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     )
     if (tsSnap.empty) return NextResponse.json({ error: "Kode undangan tidak valid" }, { status: 404 })
 
-    const classId  = tsSnap.docs[0].id
+    const classId   = tsSnap.docs[0].id
     const userLogin = session.user.username?.toLowerCase() ?? null
 
     /** Cek sudah join by userId */
@@ -34,26 +34,31 @@ export async function POST(req: NextRequest) {
 
     /**
      * Cari slot membership yang disiapkan owner saat create (userId masih null).
-     * Kalau ketemu → claim slot (update doc yang ada).
-     * Kalau tidak → buat membership baru sebagai outsider.
+     * Matching userLogin dilakukan case-insensitive di JS karena Firestore
+     * tidak bisa query case-insensitive, dan login GitHub yang di-import
+     * bisa tersimpan dengan casing berbeda dari session.user.username.
      */
     if (userLogin) {
-      const preSnap = await getDocs(
+      const unclaimedSnap = await getDocs(
         query(
           collection(db, "memberships"),
-          where("classId",   "==", classId),
-          where("userLogin", "==", userLogin),
-          where("userId",    "==", null)
+          where("classId", "==", classId),
+          where("userId",  "==", null)
         )
       )
 
-      if (!preSnap.empty) {
+      const preDoc = unclaimedSnap.docs.find(d => {
+        const data = d.data() as DocumentData
+        return (data.userLogin as string | null)?.toLowerCase() === userLogin
+      })
+
+      if (preDoc) {
         /** Claim slot yang sudah disiapkan owner */
-        await updateDoc(preSnap.docs[0].ref, {
-          userId:      session.user.id,
-          userName:    session.user.name ?? userLogin,
-          userImage:   session.user.image ?? null,
-          joinedAt:    serverTimestamp(),
+        await updateDoc(preDoc.ref, {
+          userId:       session.user.id,
+          userName:     session.user.name ?? userLogin,
+          userImage:    session.user.image ?? null,
+          joinedAt:     serverTimestamp(),
           memberStatus: "pending",
         })
         return NextResponse.json({ classId })
@@ -63,15 +68,15 @@ export async function POST(req: NextRequest) {
     /** Tidak ada slot — join sebagai outsider */
     await addDoc(collection(db, "memberships"), {
       classId,
-      userId:      session.user.id,
-      userName:    session.user.name ?? userLogin ?? "Unknown",
-      displayName: null,
+      userId:       session.user.id,
+      userName:     session.user.name ?? userLogin ?? "Unknown",
+      displayName:  null,
       userLogin,
-      userImage:   session.user.image ?? null,
-      role:        "contributor",
-      joinedAt:    serverTimestamp(),
+      userImage:    session.user.image ?? null,
+      role:         "contributor",
+      joinedAt:     serverTimestamp(),
       memberStatus: "pending",
-      isOutsider:  true,
+      isOutsider:   true,
     })
 
     return NextResponse.json({ classId })
