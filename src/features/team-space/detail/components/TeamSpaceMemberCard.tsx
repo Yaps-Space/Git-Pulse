@@ -4,7 +4,10 @@ import Image from "next/image"
 import { useState } from "react"
 import { Edit2, BarChart2 } from "lucide-react"
 import { ROLE_COLOR, ROLE_TEXT, ROLE_LABEL }      from "../../constants/TeamSpaceConfig"
-import { CONSISTENCY_LABEL, STATUS_COLOR, STATUS_LABEL } from "../constants/TeamSpaceDetail"
+import {
+  CONSISTENCY_LABEL, STATUS_COLOR, STATUS_LABEL,
+  formatCommitVelocity, formatContributionShare, formatActiveWeeksRatio,
+} from "../constants/TeamSpaceDetail"
 import { canManageMembers }                        from "../helpers/permissions"
 import { resolveMemberName }                        from "../helpers/resolveMemberName"
 import { EditRoleDialog }                          from "./EditRoleDialog"
@@ -100,19 +103,19 @@ export function TeamSpaceMemberCard({ member, index, myRole, classId, onAnalyze,
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="text-xs text-gray-400">Frekuensi Commits</span>
-            <span className="text-xs font-semibold text-gray-700">{member.commitVelocity.toFixed(1)} / minggu</span>
+            <span className="text-xs font-semibold text-gray-700">{formatCommitVelocity(member.commitVelocity, member.status)}</span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-xs text-gray-400">Kontribusi</span>
-            <span className="text-xs font-semibold text-gray-700">{(member.contributionShare * 100).toFixed(1)}%</span>
+            <span className="text-xs font-semibold text-gray-700">{formatContributionShare(member.contributionShare, member.status)}</span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-xs text-gray-400">Konsistensi</span>
-            <span className="text-xs font-semibold text-gray-700">{CONSISTENCY_LABEL(member.activityConsistency)}</span>
+            <span className="text-xs font-semibold text-gray-700">{CONSISTENCY_LABEL(member.activityConsistency, member.status, member.commitVelocity)}</span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-xs text-gray-400">Active Weeks</span>
-            <span className="text-xs font-semibold text-gray-700">{Math.round(member.activeWeeksRatio * 100)}%</span>
+            <span className="text-xs font-semibold text-gray-700">{formatActiveWeeksRatio(member.activeWeeksRatio, member.status)}</span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-xs text-gray-400">Status</span>

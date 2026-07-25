@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/shared/lib/auth"
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/shared/lib/firebase"
-import { doc, getDoc, updateDoc, collection, query, where, getDocs } from "firebase/firestore"
+import { doc, getDoc, updateDoc } from "firebase/firestore"
 import { getProviderTokens } from "@/shared/lib/getProviderTokens"
 import { getValidGitLabToken } from "@/shared/lib/gitlab"
 import { GithubCommit, MembershipDoc, MlPredictResponse } from "@/features/team-space/detail/types/analyzeTypes"
@@ -183,6 +183,8 @@ export async function POST(
     const statusByRepo: Record<string, string> = {}
     const recommendationByRepo: Record<string, string> = {}
 
+    let totalRepoCommitsAll = 0
+
     for (const repoFullName of repoFullNames) {
       const { githubToken, gitlabToken } = await getTokensForRepo(ts.ownerId as string, session.user.id)
 
@@ -194,6 +196,7 @@ export async function POST(
       )
 
       datesByRepo[repoFullName] = memberDates
+      totalRepoCommitsAll += repoTotalCommits
 
       const memberCommitCount = memberDates.length
       const commitVelocity    = memberCommitCount / 52
@@ -227,8 +230,7 @@ export async function POST(
     const allDates = Object.values(datesByRepo).flat()
     const memberCommitCount = allDates.length
     const commitVelocity    = memberCommitCount / 52
-    const totalCommits      = Object.values(datesByRepo).reduce((sum, dates) => sum + dates.length, 0)
-    const contributionShare = totalCommits > 0 ? memberCommitCount / totalCommits : 0
+    const contributionShare = totalRepoCommitsAll > 0 ? memberCommitCount / totalRepoCommitsAll : 0
 
     const weeks = new Set(allDates.map((d: string) => {
       const date        = new Date(d)
