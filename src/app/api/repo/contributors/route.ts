@@ -58,11 +58,11 @@ export async function GET(req: NextRequest) {
       }
       await Promise.all(chunks.map(async chunk => {
         const usersSnap = await getDocs(
-          query(collection(db, "users"), where("username", "in", chunk))
+          query(collection(db, "users"), where("usernameLower", "in", chunk))
         )
         usersSnap.docs.forEach(d => {
-          const username = d.data().username as string
-          if (username) registeredLogins.add(username.toLowerCase())
+          const usernameLower = d.data().usernameLower as string | undefined
+          if (usernameLower) registeredLogins.add(usernameLower)
         })
       }))
     }
