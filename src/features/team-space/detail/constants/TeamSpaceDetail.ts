@@ -42,7 +42,7 @@ export function hasMemberData(status?: string): boolean {
 
 export const CONSISTENCY_LABEL = (value: number, status?: string, commitVelocity?: number): string => {
   if (!hasMemberData(status)) return "-"
-  if (commitVelocity === 0) return "-"
+  if (commitVelocity === 0) return "Tidak Ada Aktivitas"
   if (value >= 0.5) return "Sangat Konsisten"
   if (value >= 0.25) return "Konsisten"
   return "Tidak Konsisten"

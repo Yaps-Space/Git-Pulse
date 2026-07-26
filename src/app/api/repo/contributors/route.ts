@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/shared/lib/auth"
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/shared/lib/firebase"
-import { collection, query, where, getDocs } from "firebase/firestore"
+import { collection, query, where, getDocs, DocumentData } from "firebase/firestore"
 
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
@@ -65,6 +65,16 @@ export async function GET(req: NextRequest) {
           if (usernameLower) registeredLogins.add(usernameLower)
         })
       }))
+
+      const unmatched = logins.filter(l => !registeredLogins.has(l))
+      if (unmatched.length > 0) {
+        const allUsersSnap = await getDocs(collection(db, "users"))
+        allUsersSnap.docs.forEach(d => {
+          const data = d.data() as DocumentData
+          const username = (data.username as string | undefined)?.toLowerCase()
+          if (username && unmatched.includes(username)) registeredLogins.add(username)
+        })
+      }
     }
 
     const result = users.map(c => ({
