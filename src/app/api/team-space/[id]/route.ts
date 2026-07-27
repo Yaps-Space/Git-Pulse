@@ -5,7 +5,7 @@ import { db } from "@/shared/lib/firebase"
 import { collection, query, where, getDocs, doc, getDoc, updateDoc, DocumentData } from "firebase/firestore"
 import { TeamMember } from "@/features/team-space/types/TeamSpace"
 import { TeamSpaceDetail, RepoHealth } from "@/features/team-space/detail/types/TeamSpaceDetail"
-import { GithubCommit } from "@/features/team-space/detail/types/analyzeTypes"
+import { GithubCommit, GitlabCommit } from "@/features/team-space/detail/types/analyzeTypes"
 import { getProviderTokens } from "@/shared/lib/getProviderTokens"
 import { getValidGitLabToken } from "@/shared/lib/gitlab"
 
@@ -45,6 +45,11 @@ async function getTokensForRepo(ownerId: string | null, fallbackUserId: string) 
   return getProviderTokens(fallbackUserId)
 }
 
+function extractCommitDate(commit: GithubCommit | GitlabCommit, isGitlab: boolean): string | undefined {
+  if (isGitlab) return (commit as GitlabCommit).authored_date
+  return (commit as GithubCommit).commit?.author?.date
+}
+
 async function fetchRepoMonthlyCounts(
   repoFullName: string,
   provider:     string,
@@ -69,11 +74,11 @@ async function fetchRepoMonthlyCounts(
     })
     if (!res.ok) break
 
-    const data = await res.json() as GithubCommit[]
+    const data = await res.json() as (GithubCommit | GitlabCommit)[]
     if (!Array.isArray(data) || data.length === 0) break
 
-    data.forEach((c: GithubCommit) => {
-      const date = c.commit?.author?.date
+    data.forEach(c => {
+      const date = extractCommitDate(c, isGitlab)
       if (!date) return
       const d        = new Date(date)
       const matchIdx = last12Months.findIndex(
