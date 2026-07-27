@@ -26,6 +26,26 @@ async function getOwnerLinkedProviders(ownerId: string) {
   return ownerSnap.exists() ? (ownerSnap.data().linkedProviders ?? {}) : {}
 }
 
+async function detectRepoProvider(
+  fullName: string,
+  viewerId: string,
+  teamSpaceId: string | null
+): Promise<string | undefined> {
+  const scopedOwnerId = teamSpaceId
+    ? (await getTeamSpaceOwnerId(teamSpaceId)) ?? viewerId
+    : viewerId
+
+  const snap = await getDocs(
+    query(
+      collection(db, "repositories"),
+      where("userId", "==", scopedOwnerId),
+      where("fullName", "==", fullName)
+    )
+  )
+  if (snap.empty) return undefined
+  return (snap.docs[0].data() as { provider?: string }).provider
+}
+
 async function resolveGithubAccess(
   fullName: string,
   ownToken: string | null,
@@ -110,23 +130,14 @@ export async function POST(req: NextRequest) {
 
   const { fullName, provider, teamSpaceId } = await req.json()
   const [owner, repo] = fullName.split("/")
+  const scopedTeamSpaceId = teamSpaceId ?? null
 
   try {
     const userSnap = await getDoc(doc(db, "users", session.user.id))
     const linked = userSnap.exists() ? (userSnap.data().linkedProviders ?? {}) : {}
 
-    let detectedProvider = provider
-    if (!detectedProvider) {
-      const q = query(
-        collection(db, "repositories"),
-        where("userId", "==", session.user.id),
-        where("fullName", "==", fullName)
-      )
-      const snap = await getDocs(q)
-      if (!snap.empty) {
-        detectedProvider = (snap.docs[0].data() as { provider?: string }).provider
-      }
-    }
+    const detectedProvider = provider
+      ?? await detectRepoProvider(fullName, session.user.id, scopedTeamSpaceId)
 
     if (detectedProvider === "gitlab") {
       const ownToken = (linked.gitlab?.accessToken as string | undefined)
@@ -135,7 +146,7 @@ export async function POST(req: NextRequest) {
       const gitlabUsername = linked.gitlab?.username as string | undefined
       const gitlabEmail = linked.gitlab?.email as string | undefined
 
-      const access = await resolveGitlabAccess(fullName, ownToken, teamSpaceId ?? null)
+      const access = await resolveGitlabAccess(fullName, ownToken, scopedTeamSpaceId)
       if (!access) return NextResponse.json({ error: "No access to repository" }, { status: 403 })
       const { token, isOwnerToken, projectId } = access
 
@@ -237,8 +248,8 @@ export async function POST(req: NextRequest) {
       const { commitsPerMonth, prPerMonth, issuesPerMonth } = buildMonthlyStats(personalCommitEvents, myPullRequests, myIssuesRaw, now)
 
       const isProjectOwner = (meta.namespace?.path as string | undefined)?.toLowerCase() === gitlabUsername?.toLowerCase()
-      const hasOwnCommits = personalCommitEvents.length > 0
-      const isPersonalRepo = resolveIsPersonalRepo(teamSpaceId ?? null, isOwnerToken, isProjectOwner, hasOwnCommits)
+      const hasOwnCommits = personalCommitEvents.some(e => e.count > 0)
+      const isPersonalRepo = resolveIsPersonalRepo(scopedTeamSpaceId, isOwnerToken, isProjectOwner, hasOwnCommits)
 
       const repoData = {
         userId: session.user.id,
@@ -278,7 +289,7 @@ export async function POST(req: NextRequest) {
     const githubUsername = linked.github?.username as string | undefined
     const ownToken = (linked.github?.accessToken as string | undefined) ?? null
 
-    const access = await resolveGithubAccess(fullName, ownToken, teamSpaceId ?? null)
+    const access = await resolveGithubAccess(fullName, ownToken, scopedTeamSpaceId)
     if (!access) return NextResponse.json({ error: "No access to repository" }, { status: 403 })
     const { token, isOwnerToken, metaRes } = access
 
@@ -404,7 +415,7 @@ export async function POST(req: NextRequest) {
 
     const isRepoOwner = (meta.owner?.login as string | undefined)?.toLowerCase() === githubUsername?.toLowerCase()
     const hasOwnCommits = personalCommitEvents.some(e => e.count > 0)
-    const isPersonalRepo = resolveIsPersonalRepo(teamSpaceId ?? null, isOwnerToken, isRepoOwner, hasOwnCommits)
+    const isPersonalRepo = resolveIsPersonalRepo(scopedTeamSpaceId, isOwnerToken, isRepoOwner, hasOwnCommits)
 
     const repoData = {
       userId: session.user.id,

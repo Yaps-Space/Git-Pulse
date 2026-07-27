@@ -1,6 +1,6 @@
 export interface GithubCommit {
-  author:  { login?: string } | null
-  commit:  {
+  author: { login?: string } | null
+  commit: {
     author: {
       email?: string
       name?:  string
@@ -9,10 +9,17 @@ export interface GithubCommit {
   }
 }
 
+export interface GitlabCommit {
+  author_email?:  string
+  author_name?:   string
+  authored_date?: string
+}
+
 export interface MembershipDoc {
   membershipId: string
   userName:     string
   userLogin?:   string
+  userId?:      string
   [key: string]: unknown
 }
 

@@ -88,10 +88,10 @@ export const authOptions: NextAuthOptions = {
         const isGitlab = account?.provider === "gitlab"
 
         const githubProfile = isGithub
-          ? (profile as Profile & { id?: number; login?: string })
+          ? (profile as Profile & { id?: number; login?: string; name?: string })
           : undefined
         const gitlabProfile = isGitlab
-          ? (profile as Profile & { id?: number; username?: string })
+          ? (profile as Profile & { id?: number; username?: string; name?: string })
           : undefined
 
         const providerId = githubProfile?.id?.toString()
@@ -103,10 +103,13 @@ export const authOptions: NextAuthOptions = {
         const existingUser = await findUserByLinkedProvider(provider, providerId)
 
         const providerData = {
-          id:          providerId,
-          accessToken: account?.access_token ?? null,
-          username:    githubProfile?.login ?? gitlabProfile?.username ?? null,
-          email:       user.email ?? null,
+          id:           providerId,
+          accessToken:  account?.access_token ?? null,
+          refreshToken: account?.refresh_token ?? null,
+          expiresAt:    account?.expires_at ? account.expires_at * 1000 : null,
+          username:     githubProfile?.login ?? gitlabProfile?.username ?? null,
+          name:         githubProfile?.name ?? gitlabProfile?.name ?? user.name ?? null,
+          email:        user.email ?? null,
         }
 
         const resolvedUsername = githubProfile?.login ?? gitlabProfile?.username ?? null

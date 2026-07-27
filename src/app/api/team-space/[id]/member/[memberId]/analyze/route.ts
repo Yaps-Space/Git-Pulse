@@ -2,10 +2,18 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/shared/lib/auth"
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/shared/lib/firebase"
-import { doc, getDoc, updateDoc } from "firebase/firestore"
+import { doc, getDoc, updateDoc, collection, query, where, getDocs } from "firebase/firestore"
 import { getProviderTokens } from "@/shared/lib/getProviderTokens"
 import { getValidGitLabToken } from "@/shared/lib/gitlab"
-import { GithubCommit, MembershipDoc, MlPredictResponse } from "@/features/team-space/detail/types/analyzeTypes"
+import { GithubCommit, GitlabCommit, MembershipDoc, MlPredictResponse } from "@/features/team-space/detail/types/analyzeTypes"
+
+interface MemberProviderIdentity {
+  githubLogin?:    string
+  gitlabId?:       string
+  gitlabEmail?:    string
+  gitlabUsername?: string
+  gitlabName?:     string
+}
 
 function getLastNMonths(n: number): { year: number; month: number }[] {
   const now    = new Date()
@@ -17,34 +25,94 @@ function getLastNMonths(n: number): { year: number; month: number }[] {
   return result
 }
 
-async function getTokensForRepo(teamSpaceOwnerId: string, fallbackUserId: string) {
-  const targetUserId = teamSpaceOwnerId || fallbackUserId
-  const base        = await getProviderTokens(targetUserId)
-  const gitlabToken = base.gitlabToken ? await getValidGitLabToken(targetUserId) : null
+async function getRepoProvider(repoFullName: string, ownerId: string): Promise<"github" | "gitlab"> {
+  const snap = await getDocs(
+    query(
+      collection(db, "repositories"),
+      where("fullName", "==", repoFullName),
+      where("userId", "==", ownerId)
+    )
+  )
+  if (snap.empty) return "github"
+  return (snap.docs[0].data().provider as "github" | "gitlab") ?? "github"
+}
 
-  if (base.githubToken || gitlabToken) {
-    return { githubToken: base.githubToken, gitlabToken }
+async function getTokenForProvider(
+  provider: "github" | "gitlab",
+  teamSpaceOwnerId: string,
+  fallbackUserId: string
+): Promise<string | null> {
+  const targetUserId = teamSpaceOwnerId || fallbackUserId
+
+  const tryFor = async (userId: string) => {
+    const base = await getProviderTokens(userId)
+    if (provider === "github") return base.githubToken
+    return base.gitlabToken ? await getValidGitLabToken(userId) : null
   }
-  return getProviderTokens(fallbackUserId)
+
+  const targetToken = await tryFor(targetUserId)
+  if (targetToken) return targetToken
+
+  return tryFor(fallbackUserId)
+}
+
+async function getMemberProviderIdentity(member: MembershipDoc): Promise<MemberProviderIdentity> {
+  const fallback: MemberProviderIdentity = {
+    githubLogin:    member.userLogin?.toLowerCase(),
+    gitlabUsername: member.userLogin?.toLowerCase(),
+  }
+
+  if (!member.userId) return fallback
+
+  const userSnap = await getDoc(doc(db, "users", member.userId))
+  if (!userSnap.exists()) return fallback
+
+  const linked = userSnap.data().linkedProviders ?? {}
+  return {
+    githubLogin:    (linked.github?.username as string | undefined)?.toLowerCase() ?? fallback.githubLogin,
+    gitlabId:       linked.gitlab?.id as string | undefined,
+    gitlabEmail:    (linked.gitlab?.email as string | undefined)?.toLowerCase(),
+    gitlabUsername: (linked.gitlab?.username as string | undefined)?.toLowerCase() ?? fallback.gitlabUsername,
+    gitlabName:     (linked.gitlab?.name as string | undefined)?.toLowerCase(),
+  }
+}
+
+function matchesGitlabCommit(c: GitlabCommit, identity: MemberProviderIdentity): boolean {
+  const email = c.author_email?.toLowerCase()
+  const name  = c.author_name?.toLowerCase()
+  const noreplyEmail = identity.gitlabId && identity.gitlabUsername
+    ? `${identity.gitlabId}-${identity.gitlabUsername}@users.noreply.gitlab.com`
+    : undefined
+
+  return (
+    (!!identity.gitlabEmail && email === identity.gitlabEmail) ||
+    (!!identity.gitlabName && name === identity.gitlabName) ||
+    (!!identity.gitlabUsername && name === identity.gitlabUsername) ||
+    (!!noreplyEmail && email === noreplyEmail)
+  )
 }
 
 async function fetchMemberCommitDates(
   repoFullName: string,
-  loginKey:     string,
+  provider:     "github" | "gitlab",
+  identity:     MemberProviderIdentity,
   sinceStr:     string,
-  githubToken:  string | null,
-  gitlabToken:  string | null,
+  token:        string | null,
 ): Promise<string[]> {
   const dates: string[] = []
+  if (!token) return dates
 
-  if (githubToken) {
+  if (provider === "github") {
     let page = 1
     while (true) {
-      const res  = await fetch(
+      const res = await fetch(
         `https://api.github.com/repos/${repoFullName}/commits?per_page=100&page=${page}&since=${sinceStr}`,
-        { headers: { Authorization: `Bearer ${githubToken}` } }
+        { headers: { Authorization: `Bearer ${token}` } }
       )
-      if (!res.ok) break
+      if (!res.ok) {
+        console.error("[fetchMemberCommitDates] github fetch failed", repoFullName, res.status)
+        break
+      }
       const data = await res.json() as GithubCommit[]
       if (!Array.isArray(data) || data.length === 0) break
       data.forEach(c => {
@@ -52,7 +120,7 @@ async function fetchMemberCommitDates(
           c.author?.login?.toLowerCase() ||
           c.commit?.author?.email?.toLowerCase() ||
           c.commit?.author?.name?.toLowerCase()
-        if (login === loginKey) dates.push(c.commit?.author?.date || "")
+        if (login === identity.githubLogin) dates.push(c.commit?.author?.date || "")
       })
       if (data.length < 100) break
       page++
@@ -60,69 +128,79 @@ async function fetchMemberCommitDates(
     return dates
   }
 
-  if (gitlabToken) {
-    const encodedRepo = encodeURIComponent(repoFullName)
-    let page = 1
-    while (true) {
-      const res  = await fetch(
-        `https://gitlab.com/api/v4/projects/${encodedRepo}/repository/commits?per_page=100&page=${page}&since=${sinceStr}`,
-        { headers: { Authorization: `Bearer ${gitlabToken}` } }
-      )
-      if (!res.ok) break
-      const data = await res.json() as { author_email: string; author_name: string; authored_date: string }[]
-      if (!Array.isArray(data) || data.length === 0) break
-      data.forEach(c => {
-        const login = c.author_email?.toLowerCase() || c.author_name?.toLowerCase()
-        if (login === loginKey) dates.push(c.authored_date || "")
-      })
-      if (data.length < 100) break
-      page++
+  const encodedRepo = encodeURIComponent(repoFullName)
+  let page = 1
+  let totalFetched = 0
+  while (true) {
+    const res = await fetch(
+      `https://gitlab.com/api/v4/projects/${encodedRepo}/repository/commits?per_page=100&page=${page}&since=${sinceStr}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    )
+    if (!res.ok) {
+      console.error("[fetchMemberCommitDates] gitlab fetch failed", repoFullName, res.status)
+      break
     }
-    return dates
+    const data = await res.json() as GitlabCommit[]
+    if (!Array.isArray(data) || data.length === 0) break
+    totalFetched += data.length
+    data.forEach(c => {
+      if (matchesGitlabCommit(c, identity)) dates.push(c.authored_date || "")
+    })
+    if (data.length < 100) break
+    page++
   }
-
+  if (totalFetched > 0 && dates.length === 0) {
+    console.error("[fetchMemberCommitDates] no gitlab match", repoFullName, identity)
+  }
   return dates
 }
 
 async function fetchRepoTotalCommits(
   repoFullName: string,
+  provider:     "github" | "gitlab",
   sinceStr:     string,
-  githubToken:  string | null,
-  gitlabToken:  string | null,
+  token:        string | null,
 ): Promise<number> {
   let total = 0
+  if (!token) return total
 
-  if (githubToken) {
+  if (provider === "github") {
     let page = 1
     while (true) {
-      const res  = await fetch(
+      const res = await fetch(
         `https://api.github.com/repos/${repoFullName}/commits?per_page=100&page=${page}&since=${sinceStr}`,
-        { headers: { Authorization: `Bearer ${githubToken}` } }
+        { headers: { Authorization: `Bearer ${token}` } }
       )
-      if (!res.ok) break
+      if (!res.ok) {
+        console.error("[fetchRepoTotalCommits] github fetch failed", repoFullName, res.status)
+        break
+      }
       const data = await res.json() as GithubCommit[]
       if (!Array.isArray(data) || data.length === 0) break
       total += data.length
       if (data.length < 100) break
       page++
     }
-  } else if (gitlabToken) {
-    const encodedRepo = encodeURIComponent(repoFullName)
-    let page = 1
-    while (true) {
-      const res  = await fetch(
-        `https://gitlab.com/api/v4/projects/${encodedRepo}/repository/commits?per_page=100&page=${page}&since=${sinceStr}`,
-        { headers: { Authorization: `Bearer ${gitlabToken}` } }
-      )
-      if (!res.ok) break
-      const data = await res.json() as unknown[]
-      if (!Array.isArray(data) || data.length === 0) break
-      total += data.length
-      if (data.length < 100) break
-      page++
-    }
+    return total
   }
 
+  const encodedRepo = encodeURIComponent(repoFullName)
+  let page = 1
+  while (true) {
+    const res = await fetch(
+      `https://gitlab.com/api/v4/projects/${encodedRepo}/repository/commits?per_page=100&page=${page}&since=${sinceStr}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    )
+    if (!res.ok) {
+      console.error("[fetchRepoTotalCommits] gitlab fetch failed", repoFullName, res.status)
+      break
+    }
+    const data = await res.json() as unknown[]
+    if (!Array.isArray(data) || data.length === 0) break
+    total += data.length
+    if (data.length < 100) break
+    page++
+  }
   return total
 }
 
@@ -167,12 +245,12 @@ export async function POST(
       ? ts.repoFullNames
       : ts.repoFullName ? [ts.repoFullName as string] : []
 
-    const since    = new Date()
+    const since = new Date()
     since.setFullYear(since.getFullYear() - 1)
     const sinceStr = since.toISOString()
 
     const last12Months = getLastNMonths(12)
-    const loginKey     = (member.userLogin ?? member.userName)?.toLowerCase()
+    const identity      = await getMemberProviderIdentity(member)
 
     const datesByRepo: Record<string, string[]> = {}
     const commitsPerMonthByRepo: Record<string, number[]> = {}
@@ -186,13 +264,14 @@ export async function POST(
     let totalRepoCommitsAll = 0
 
     for (const repoFullName of repoFullNames) {
-      const { githubToken, gitlabToken } = await getTokensForRepo(ts.ownerId as string, session.user.id)
+      const provider = await getRepoProvider(repoFullName, ts.ownerId as string)
+      const token    = await getTokenForProvider(provider, ts.ownerId as string, session.user.id)
 
       const memberDates = await fetchMemberCommitDates(
-        repoFullName, loginKey, sinceStr, githubToken, gitlabToken
+        repoFullName, provider, identity, sinceStr, token
       )
       const repoTotalCommits = await fetchRepoTotalCommits(
-        repoFullName, sinceStr, githubToken, gitlabToken
+        repoFullName, provider, sinceStr, token
       )
 
       datesByRepo[repoFullName] = memberDates
