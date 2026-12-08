@@ -25,12 +25,14 @@ export const authOptions: NextAuthOptions = {
     GithubProvider({
       clientId:     process.env.GITHUB_ID!,
       clientSecret: process.env.GITHUB_SECRET!,
+      issuer:       "https://github.com/login/oauth",
       authorization: { params: { scope: "read:user user:email repo" } }
     }),
 
     GitLabProvider({
       clientId:     process.env.GITLAB_ID!,
       clientSecret: process.env.GITLAB_SECRET!,
+      issuer:       "https://gitlab.com",
       authorization: { params: { scope: "read_user read_api read_repository" } }
     }),
 
